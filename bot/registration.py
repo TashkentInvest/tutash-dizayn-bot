@@ -24,7 +24,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import adb, db, i18n
+from . import adb, catalog, db, i18n
 from .config import REQUIRE_APPROVAL, UPLOADS_DIR, WEBAPP_URL
 from .i18n import t
 from .keyboards import choice_kb, districts_kb, lang_pick_kb
@@ -151,9 +151,22 @@ async def send_choice(bot: Bot, chat_id: int, lang: str | None = None, user_id: 
     await bot.send_message(chat_id, t(L, "choice"), reply_markup=choice_kb(L))
 
 
+def staff_districts_line(staff: dict, L: str) -> str:
+    """The districts a staff member works in, under their name: their own, or (several set in the dashboard) all of them,
+    their own first; every district: "Barcha tumanlar"."""
+    ids = db.staff_district_ids(staff)
+    if len(ids) <= 1:
+        return i18n.name(L, staff["district"])
+    every = catalog.districts()
+    if every and len(ids) >= len(every) and {d.num for d in every} <= set(ids):
+        return ("Barcha tumanlar" if L == "uz" else "Все районы") + f" ({len(every)})"
+    names = {d.num: i18n.name(L, d.name) for d in every}
+    return ", ".join(names[i] for i in ids if i in names)
+
+
 def staff_menu(staff: dict, L: str) -> tuple[str, InlineKeyboardMarkup]:
-    n = db.staff_counts(staff)  # only the streets assigned to this person (all of the district when none are)
-    text = t(L, "staff_menu", html.escape(staff["full_name"]), html.escape(i18n.name(L, staff["district"])),
+    n = db.staff_counts(staff)  # only the streets assigned to this person (all of their districts when none are)
+    text = t(L, "staff_menu", html.escape(staff["full_name"]), html.escape(staff_districts_line(staff, L)),
              n["total"], n["removed"], n["installed"], n["review"], n["process"])
     # Telegram opens Mini Apps over https only; a plain link keeps a local http setup usable for testing
     open_btn = (InlineKeyboardButton(text=t(L, "btn_objects"), web_app=WebAppInfo(url=f"{WEBAPP_URL}?lang={L}"))
