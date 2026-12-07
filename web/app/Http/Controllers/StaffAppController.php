@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\DesignObject;
+use App\Models\District;
 use App\Models\Inspection;
 use App\Models\LocationFailure;
 use App\Models\Staff;
@@ -74,7 +75,10 @@ class StaffAppController extends Controller
     {
         $staff = $this->staff($r);
         // only the streets assigned to this person (all of the district when none are)
-        $streets = $staff->streetsQuery()->orderBy('sort_order')->orderBy('name')->get(['id', 'name', 'planned_objects']);
+        $streets = $staff->streetsQuery()->orderBy('district_id')->orderBy('sort_order')->orderBy('name')->get(['id', 'name', 'planned_objects', 'district_id']);
+        // several districts (set in the SNOS dashboard): the same street name is in many of them, so the district is said too
+        $several = count($staff->districtIds()) > 1;
+        $districtNames = $several ? District::query()->pluck('name', 'id') : collect();
         $counts = DB::connection('bot')->table('objects')->where('is_active', true)
             ->whereIn('street_id', $streets->pluck('id'))
             ->selectRaw("street_id, COUNT(*) AS added, SUM(CASE WHEN status='removed' THEN 1 ELSE 0 END) AS removed, "
@@ -90,7 +94,8 @@ class StaffAppController extends Controller
         $priority = array_map('intval', $staff->priority_streets ?? []);
 
         $rows = $streets->map(fn ($s) => [
-            'id' => $s->id, 'name' => $s->name, 'priority' => in_array($s->id, $priority, true),
+            'id' => $s->id, 'name' => $several ? $s->name.' ('.trim(str_replace(' тумани', '', (string) ($districtNames[$s->district_id] ?? ''))).')' : $s->name,
+            'priority' => in_array($s->id, $priority, true),
             // total: from the official list (Excel); added: businesses the staff already entered
             'total' => (int) $s->planned_objects, 'added' => (int) ($counts[$s->id]->added ?? 0),
             'removed' => (int) ($counts[$s->id]->removed ?? 0),

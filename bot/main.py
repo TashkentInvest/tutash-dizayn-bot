@@ -233,8 +233,8 @@ async def main_menu(c: CallbackQuery):
         # staff only browse: marking them as concept users would ask them for the residents' location and photos
         if not await adb.staff_by_user(uid) and not (await adb.get_user(uid) or {}).get("concept_at"):
             await adb.update_user(uid, concept_at=registration._now())
-        if staff := await adb.staff_by_user(uid):  # staff see only their own district's concepts
-            return await _show_district(c, staff["district_id"], L, staff=True)
+        if staff := await adb.staff_by_user(uid):  # staff see only their own districts' concepts
+            return await _staff_home(c, staff, L)
         if await adb.run(registration.may_browse, uid):
             await _edit(c, t(L, "districts"), await adb.run(districts_kb, L))
         elif await adb.is_registered(uid):
@@ -432,8 +432,8 @@ async def _drop_markup(c: CallbackQuery) -> None:
 @router.callback_query(F.data == "back")
 async def back(c: CallbackQuery):
     L = i18n.lang(c.from_user.id)
-    if staff := await adb.staff_by_user(c.from_user.id):  # staff have no district list: their own district again
-        return await _show_district(c, staff["district_id"], L, staff=True)
+    if staff := await adb.staff_by_user(c.from_user.id):  # staff: their own district again (or their districts' list)
+        return await _staff_home(c, staff, L)
     await c.message.edit_text(t(L, "districts"), reply_markup=await adb.run(districts_kb, L))
     await c.answer()
 
@@ -442,17 +442,32 @@ async def back(c: CallbackQuery):
 async def pick_district(c: CallbackQuery):
     L = i18n.lang(c.from_user.id)
     num = int(c.data.split(":")[1])
-    if staff := await adb.staff_by_user(c.from_user.id):  # an old list button: staff open only their own district
-        return await _show_district(c, staff["district_id"], L, staff=True)
+    if staff := await adb.staff_by_user(c.from_user.id):  # staff open only their own districts
+        ids = db.staff_district_ids(staff)
+        if num not in ids or len(ids) == 1:
+            return await _staff_home(c, staff, L)
+        return await _show_district(c, num, L, staff=True, back="back")
     await _show_district(c, num, L)
 
 
-async def _show_district(c: CallbackQuery, num: int, L: str, staff: bool = False) -> None:
-    """A district's streets with concepts. Staff: back goes to their menu (they have no district list)."""
+async def _staff_home(c: CallbackQuery, staff: dict, L: str) -> None:
+    """A staff member's concepts: their district's streets, or (several districts set in the dashboard) a list of theirs."""
+    ids = db.staff_district_ids(staff)
+    if len(ids) <= 1:
+        return await _show_district(c, staff["district_id"], L, staff=True)
+    try:
+        await c.message.edit_text(t(L, "districts"), reply_markup=await adb.run(districts_kb, L, ids))
+    except TelegramBadRequest:  # already showing it
+        pass
+    await c.answer()
+
+
+async def _show_district(c: CallbackQuery, num: int, L: str, staff: bool = False, back: str | None = None) -> None:
+    """A district's streets with concepts. Staff: back goes to their menu, or to their districts' list (several districts)."""
     d = await adb.run(catalog.district, num)
     if not d:
         return await c.answer(t(L, "stale"), show_alert=True)
-    kb = await adb.run(streets_kb, d, L, "pick:menu" if staff else "back")
+    kb = await adb.run(streets_kb, d, L, back or ("pick:menu" if staff else "back"))
     has_streets = len(kb.inline_keyboard) > 1
     dn = html.escape(i18n.name(L, d.name))
     text = t(L, "streets" if has_streets else "empty", dn)
@@ -469,7 +484,7 @@ async def _show_district(c: CallbackQuery, num: int, L: str, staff: bool = False
 async def pick_street(c: CallbackQuery):
     _, dn, sn = c.data.split(":")
     staff = await adb.staff_by_user(c.from_user.id)
-    if staff and int(dn) != staff["district_id"]:  # staff: their own district only
+    if staff and int(dn) not in db.staff_district_ids(staff):  # staff: their own districts only
         return await c.answer(t(i18n.lang(c.from_user.id), "stale"), show_alert=True)
     d, s, named = await adb.run(_street_files, int(dn), int(sn))
     if not s:

@@ -24,7 +24,7 @@ class Staff extends Model
 
     protected function casts(): array
     {
-        return ['district_id' => 'integer', 'user_id' => 'integer', 'is_active' => 'boolean', 'priority_streets' => 'array', 'created_at' => 'datetime'];
+        return ['district_id' => 'integer', 'user_id' => 'integer', 'is_active' => 'boolean', 'priority_streets' => 'array', 'district_ids' => 'array', 'created_at' => 'datetime'];
     }
 
     protected static function booted(): void
@@ -43,15 +43,31 @@ class Staff extends Model
         });
     }
 
-    /** @return list<int>|null the streets this person works on; null = every street of the district (none assigned) */
+    /**
+     * @return list<int> the districts this person works in: their own (district_id) first, then the others set in the
+     *                   SNOS dashboard (district_ids). The bot uses the same rule (bot/db.py staff_district_ids).
+     */
+    public function districtIds(): array
+    {
+        $ids = $this->district_id ? [(int) $this->district_id] : [];
+        foreach ((array) ($this->district_ids ?? []) as $x) {
+            if (is_numeric($x) && ! in_array((int) $x, $ids, true)) {
+                $ids[] = (int) $x;
+            }
+        }
+
+        return $ids;
+    }
+
+    /** @return list<int>|null the streets this person works on; null = every street of their districts (none assigned) */
     public function streetIds(): ?array
     {
         $ids = array_values(array_unique(array_map('intval', $this->priority_streets ?? [])));
         if (! $ids) {
             return null;
         }
-        // only those still in their district (it may have been changed since): none left = the whole district again
-        $ids = Street::query()->where('district_id', $this->district_id)->whereIn('id', $ids)->pluck('id')->map(fn ($i) => (int) $i)->all();
+        // only those still in their districts (they may have been changed since): none left = the whole districts again
+        $ids = Street::query()->whereIn('district_id', $this->districtIds())->whereIn('id', $ids)->pluck('id')->map(fn ($i) => (int) $i)->all();
 
         return $ids ?: null;
     }
@@ -59,7 +75,7 @@ class Staff extends Model
     /** The streets this person may see and work on: in the Mini App list, "find my place", adding businesses, evidence. */
     public function streetsQuery(): Builder
     {
-        $q = Street::query()->where('district_id', $this->district_id);
+        $q = Street::query()->whereIn('district_id', $this->districtIds());
         $ids = $this->streetIds();
 
         return $ids === null ? $q : $q->whereIn('id', $ids);

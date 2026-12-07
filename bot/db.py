@@ -423,7 +423,8 @@ def _added_columns():
                          "nonres_objects": "INTEGER"}),  # the length from the official list (tools/import_street_lengths.py)  # the real shape, [[lat, lon], ...] (tools/import_street_lines.py); else start -> end
             ("inspections", {"obj_latitude": "REAL", "obj_longitude": "REAL"}),
             # a personal invite link from the dashboard (t.me/<bot>?start=s_<token>): links a staff member whatever number they joined with
-            ("staff", {"invite_token": "TEXT", "invite_expires": "TEXT", "phone2": "TEXT"}),
+            ("staff", {"invite_token": "TEXT", "invite_expires": "TEXT", "phone2": "TEXT",
+                       "district_ids": "TEXT"}),  # other districts the person also works in (JSON ids), set in the dashboard
             ("outbox", {"photo": "TEXT"}),  # a picture (path under UPLOADS_DIR) sent with the text as its caption
             # which scheduled reports a recipient gets (Sozlamalar): the svod pictures and the attendance at 18:00, hourly status
             ("report_recipients", {"daily_report": "BOOLEAN NOT NULL DEFAULT TRUE", "attendance_report": "BOOLEAN NOT NULL DEFAULT TRUE",
@@ -699,11 +700,33 @@ def link_staff(staff_id: int, user_id: int) -> None:
         c.commit()
 
 
+def staff_district_ids(staff: dict) -> list[int]:
+    """The districts a staff member works in: their own (district_id) first, then the others set in the dashboard
+    (staff.district_ids, a JSON list). The Mini App uses the same rule (web: Staff::districtIds)."""
+    ids = [int(staff["district_id"])] if staff.get("district_id") else []
+    try:
+        extra = json.loads(staff.get("district_ids") or "[]")
+    except (ValueError, TypeError):
+        extra = []
+    for x in extra if isinstance(extra, list) else []:
+        try:
+            i = int(x)
+        except (ValueError, TypeError):
+            continue
+        if i not in ids:
+            ids.append(i)
+    return ids
+
+
 def staff_street_ids(staff: dict) -> list[int]:
     """The streets a staff member works on: the ones assigned in the dashboard (staff.priority_streets) that are still in
-    their district, else every street of the district. The Mini App uses the same rule (web: Staff::streetIds)."""
+    their districts, else every street of their districts. The Mini App uses the same rule (web: Staff::streetIds)."""
+    districts = staff_district_ids(staff)
+    if not districts:
+        return []
     with _db() as c:
-        all_ids = [r[0] for r in c.execute("SELECT id FROM streets WHERE district_id=?", (staff["district_id"],)).fetchall()]
+        all_ids = [r[0] for r in c.execute(
+            f"SELECT id FROM streets WHERE district_id IN ({','.join('?' * len(districts))})", tuple(districts)).fetchall()]
     try:
         wanted = {int(x) for x in json.loads(staff.get("priority_streets") or "[]")}
     except (ValueError, TypeError):

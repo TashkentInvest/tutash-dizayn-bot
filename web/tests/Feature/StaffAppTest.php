@@ -311,6 +311,24 @@ class StaffAppTest extends TestCase
         $this->assertNotContains($mine, $ids->all());
     }
 
+    /** Several districts (set in the SNOS dashboard, staff.district_ids): their streets too, the district said with the name. */
+    public function test_staff_with_several_districts_work_on_all_of_them(): void
+    {
+        $db = DB::connection('bot');
+        $h = $this->headers();
+        $other = (int) $db->table('streets')->where('district_id', $this->otherDistrict)->orderBy('id')->value('id');
+        $db->table('streets')->where('id', $other)->update(['planned_objects' => 5]);
+        $this->getJson("/tg/api/streets/$other/objects", $h)->assertStatus(403);
+
+        $db->table('staff')->where('id', $this->staff->id)->update(['district_ids' => json_encode([$this->otherDistrict])]);
+        $me = $this->getJson('/tg/api/me', $h)->assertOk();
+        $this->assertEqualsCanonicalizing([$this->street, $other], collect($me->json('streets'))->pluck('id')->all());
+        $name = collect($me->json('streets'))->firstWhere('id', $other)['name'];
+        $this->assertStringContainsString(' (', $name); // which district
+        $this->getJson("/tg/api/streets/$other/objects", $h)->assertOk();
+        $this->assertSame([$this->district, $this->otherDistrict], \App\Models\Staff::find($this->staff->id)->districtIds());
+    }
+
     public function test_a_started_inspection_with_media_is_not_dropped_silently(): void
     {
         $h = $this->headers();

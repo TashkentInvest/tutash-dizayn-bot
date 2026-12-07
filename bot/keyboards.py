@@ -29,9 +29,12 @@ def level_kb(lang: str) -> InlineKeyboardMarkup:
     ])
 
 
-def districts_kb(lang: str) -> InlineKeyboardMarkup:
+def districts_kb(lang: str, only: list[int] | None = None) -> InlineKeyboardMarkup:
+    """only: a staff member's districts (several set in the dashboard); None = every district (citizens)."""
     b = InlineKeyboardBuilder()
     for d in catalog.districts():
+        if only is not None and d.num not in only:
+            continue
         b.button(text=name(lang, d.name), callback_data=f"d:{d.num}")
     b.adjust(2)
     b.row(InlineKeyboardButton(text=t(lang, "btn_back"), callback_data="pick:menu"))  # to the main (or staff) menu
